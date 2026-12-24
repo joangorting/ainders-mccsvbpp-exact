@@ -1,0 +1,14 @@
+{
+ "summary": {
+  "set1": {
+   "ok / cost-match": 80
+  },
+  "set2": {
+   "ok / cost-match": 2160
+  },
+  "set3": {
+   "ok / cost-match": 540
+  }
+ },
+ "exceptions": []
+}

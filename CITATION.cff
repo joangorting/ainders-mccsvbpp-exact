@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use these exact rational certificates, verifier, or manuscript, please cite this release alongside the upstream benchmark papers."
+type: software
+title: "Solver-Free Exact Rational Certificates and Branch-and-Price Closures for Multi-Class Constrained Variable Size Bin Packing (MCCSVBPP)"
+version: "1.0.0"
+date-released: "2026-12-24"
+license: MIT
+authors:
+  - family-names: Houlberg
+    given-names: Anders
+    affiliation: "Ainders Math Lab, Copenhagen, Denmark"
+    orcid: "https://orcid.org/0009-0001-5943-3957"
+repository-code: "https://github.com/joangorting/ainders-mccsvbpp-exact"
+keywords:
+  - bin packing
+  - multi-class containerization
+  - variable-size bin packing
+  - branch-and-price
+  - Ryan-Foster branching
+  - exact rational certificates
+  - solver-free verification
+  - maritime logistics

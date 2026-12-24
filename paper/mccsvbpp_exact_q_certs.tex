@@ -1,0 +1,339 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{mathtools}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{xurl}
+\usepackage{hyperref}
+\usepackage[numbers,sort&compress]{natbib}
+\emergencystretch=1.5em
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!55!black,
+  citecolor=teal!60!black,
+  urlcolor=blue!55!black,
+  pdftitle={Solver-Free Exact Rational Certificates and Branch-and-Price Closures for Multi-Class Constrained Variable Size Bin Packing (MCCSVBPP)},
+  pdfauthor={Anders Houlberg}
+}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}
+
+\title{\textbf{Solver-Free Exact Rational Certificates and Branch-and-Price Closures for Multi-Class Constrained Variable Size Bin Packing (MCCSVBPP)}}
+
+\author{
+  Anders Houlberg\\
+  \small Ainders Math Lab, Copenhagen, Denmark\\
+  \small ORCID: \href{https://orcid.org/0009-0001-5943-3957}{0009-0001-5943-3957}
+}
+
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+The Multi-Class Constrained Variable Size Bin Packing Problem (MCCSVBPP) packs volume-bearing items carrying categorical attributes across multiple classes into heterogeneous container types while capping both total volume and the number of distinct attribute values (colours) per class inside each container. We present a branch-and-price search architecture and a standalone, solver-free exact rational ($\mathbb{Q}$) certificate verifier evaluated on the public DTU Maritime Lab benchmark suite (\nolinkurl{maritimelab/MCCSVBPP}, 2,780 instances across \texttt{set1}---originating from Anand and Guericke (2020)---\texttt{set2}, and \texttt{set3}) assembled by Coutton, Pacino, Holst, Guericke, and Kidd (\emph{Transp.\ Res.\ Part~E}, 2025). Our verifier is implemented in pure Python~3 standard library code (\texttt{python3 -I -O -B}) with zero floating-point literals or operations, zero external LP/MILP solvers, and zero \texttt{assert} soundness gates: primal packings are checked directly over $\mathbb{Q}$, while lower bounds are proved by exact integer dual cuts $(\pi,z)$, independent exhaustive integer pricing proofs, complete enumeration of cheaper integer bin-count vectors (requiring no untrusted rounding rule), colour-splitting certificates for capacity-1 classes, and Ryan--Foster pair-branching proof trees. Across the benchmark, we certify \textbf{783 exact-$\mathbb{Q}$ certificates} (\textbf{719 proven optimal}, 62 tightened bounds, 2 lower-bound-only) totaling 2,381 proof-tree nodes (1,582 leaves, 5,883 dual cuts, and 27,959,405 exact pricing nodes), while rejecting \textbf{236/236} negative tamper mutants and accepting \textbf{13/13} positive controls. Applying strict prior-art and sibling-dominance accounting relative to the per-instance values in the pinned \texttt{MCCSVBPP} and \texttt{CCBPP} archives---holding all 318 single-class \texttt{set2\_1class} optima (319 certificates total) strictly as an independent calibration oracle against Borges et al.\ (2020) and da Silva and Schouery (\emph{INFORMS J.\ Comput.}, 2026, online 2025), omitting all 1,294 \texttt{set2} instances already settled by ceiling-rounding the published LP bound, and excluding 98 multi-class \texttt{set2} optima settled by published sibling bounds or directly feasible published one-class packings---we establish \textbf{303 genuinely unsettled multi-class or multi-type proven optima} (59 \texttt{set1}, 100 \texttt{set2\_2classes}, 144 \texttt{set2\_3classes}), of which \textbf{208} strictly improve upon the published 1-hour ALNS upper bound (\textbf{207} below the best published packing including tighter siblings), alongside \textbf{9} certified improved exact-$\mathbb{Q}$ bounds on 250-item \texttt{set3} instances (7 with improved packings). To maintain strict \texttt{MIT}/\texttt{AGPL-3.0} license isolation, zero upstream CSV files or \texttt{AGPL-3.0} code are redistributed; all 2,355 referenced upstream files are fetched directly from pinned commit \nolinkurl{144c40ba} and verified by SHA-256.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+Freight forwarders, liner shipping carriers, and consolidation hubs routinely pack heterogeneous shipments into variable-size ocean containers while respecting multi-attribute segregation and consolidation constraints---such as limiting the number of destination ports, bill-of-lading consignees, customs regimes, or handling categories inside any single container. Building on the multi-constraint containerization model of \citet{anand2020mixing}, \citet{coutton2025mccsvbpp} formalized the Multi-Class Constrained Variable Size Bin Packing Problem (MCCSVBPP) and released a 2,780-instance public benchmark suite (\nolinkurl{github.com/maritimelab/MCCSVBPP}) together with floating-point column-generation lower bounds (\texttt{colgen\_*.csv}) and 1-hour Adaptive Large Neighborhood Search (ALNS) primal solutions (\texttt{alns\_best\_*.csv}).
+
+Closing optimality gaps on MCCSVBPP---and doing so with mathematical certainty rather than floating-point solver tolerances---poses two coupled challenges. First, exact column generation with multi-class cardinality caps requires solving a strongly combinatorial colour-constrained knapsack pricing problem at every node, where small floating-point dual or reduced-cost inaccuracies can silently invalidate lower bounds. Second, when bin costs are non-uniform across multiple container types (as in \texttt{set1} and \texttt{set3}), standard single-bin-type ceiling rounding fails, so proving integer optimality requires cutting off every cheaper integer bin-count vector $n \in \mathbb{Z}_{\ge 0}^B$.
+
+This paper addresses both challenges by decoupling heuristic branch-and-price search from exact rational verification. All search heuristics, floating-point master LPs (HiGHS), and compiled C pricing acceleration reside on the untrusted search side; every published claim is sealed into a compact compressed JSON certificate verified independently in exact arithmetic by a 675-line pure-stdlib Python verifier (\texttt{verify/verify\_mccsvbpp.py}).
+
+\subsection{Prior Art, Strict Attribution, and Scope Boundaries}
+\label{sec:prior-art}
+
+To ensure rigorous scientific attribution and prevent double-counting against prior exact literature, we define ``unsettled'' explicitly as \emph{unsettled relative to the per-instance published values in the pinned \texttt{maritimelab/MCCSVBPP} and \texttt{INFORMSJoC/2023.0399} archives}, and we enforce five strict scope rules throughout this work:
+
+\begin{enumerate}[leftmargin=1.4em,itemsep=2pt]
+  \item \textbf{Single-Class Prior Art (\texttt{set2\_1class} as Calibration Oracle Only):} The 1,080 instances of \texttt{set2\_1class} are identical to the Class-Constrained Bin Packing Problem (CCBPP) benchmark of \citet{borges2020ccbpp}, which was solved \textbf{1,080/1,080 to optimality} by \citet{dasilva2025ccbpp} (\emph{INFORMS Journal on Computing}, companion repository \nolinkurl{INFORMSJoC/2023.0399} at commit \nolinkurl{46e9d0b9a74fae51ed9b30d958521898762750a2}). Accordingly, our 318 \texttt{set2\_1class} optimality certificates (319 certificates total, including one bounds certificate) are held strictly as an \textbf{independent calibration oracle} (0 disagreements with the published optima) and solver-free exact-$\mathbb{Q}$ certificates, with \textbf{zero novelty claims} and zero claims of new wins over ALNS.
+  \item \textbf{Origin of \texttt{set1} (\citet{anand2020mixing}):} The 80 heterogeneous-bin \texttt{set1} instances originate from the mixing-constraint containerization study of \citet{anand2020mixing} (100 items, 120 bins, $\alpha=1.41$, $\beta=6.6$, 1--4 classes). \citet{anand2020mixing} evaluated a 65-instance subset in Gurobi with a 30-minute time limit and reported only aggregate averages (e.g.\ 1,739\,s average runtime on single-class cases, indicating that some single-class instances likely reached optimality in Gurobi); because no per-instance solutions or bounds are published and the 65-vs.-80 mapping cannot be settled per instance, all 59 \texttt{set1} optima (including 20 single-class multi-type optima) remain unsettled relative to the per-instance pinned archives and are reported transparently with this caveat.
+  \item \textbf{Exclusion of Ceiling-Settled \texttt{set2} Instances:} Every \texttt{set2} instance uses a single uniform bin type of cost $100$. On $1{,}294/2{,}160$ ($59.9\%$) of \texttt{set2}, simply rounding the published \texttt{colgen\_set2.csv} lower bound up to the next multiple of $100$ already matches the published 1-hour ALNS value. We neither generate certificates for nor count those 1,294 instances, and we omit pooled \texttt{set2} percentages from novelty claims.
+  \item \textbf{Sibling-Dominance Exclusion (98 Multi-Class \texttt{set2} Optima):} Every \texttt{set2\_2classes} and \texttt{set2\_3classes} instance shares identical bin capacity, item volumes, and class-1 colours/limit with its \texttt{set2\_1class} sibling while adding one or two additional colour classes. Consequently: (a) the published \texttt{set2\_1class} optimum of \citet{dasilva2025ccbpp} is a valid lower bound for both multi-class siblings; (b) any published \texttt{set2\_3classes} ALNS packing is feasible for its \texttt{set2\_2classes} sibling; and (c) any published optimal \texttt{set2\_1class} packing (\texttt{.txt.sol}) from \nolinkurl{INFORMSJoC/2023.0399@46e9d0b9} whose bins satisfy the added class limits is directly feasible for the multi-class instance. Checking all three dominance rules settles \textbf{98} multi-class \texttt{set2} optima (65 \texttt{set2\_2classes}, 33 \texttt{set2\_3classes}):
+  \begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+    \item \textbf{16 instances} (12 \texttt{set2\_2classes}, 4 \texttt{set2\_3classes}) where the published \texttt{set2\_1class} optimum already equals the instance's own 1-hour ALNS cost;
+    \item \textbf{1 instance} (\nolinkurl{set2_2classes/Q1C1N3B1W2_4_BPP}) where the rounded published \texttt{colgen} bound ($7500$) equals its published 3-class sibling ALNS packing ($7500$);
+    \item \textbf{81 \texttt{W2} instances} (52 \texttt{set2\_2classes}, 29 \texttt{set2\_3classes}) where every added class limit is $3$ and every bin in the published da Silva and Schouery \texttt{.txt.sol} packing contains at most three items---rendering the published packing directly feasible regardless of how tied items are matched (for 16 of these 81 instances, even the four smallest items exceed bin capacity).
+  \end{itemize}
+  All 98 sibling-settled instances are excluded from our unsettled headline count. Similarly, in \texttt{set1}, tighter $\text{UB}_k$ sibling packings are feasible for larger $\text{UB}_k$: on \nolinkurl{set1/ID2_I100_C120_ALPHA1.41_BETA6.6_U0.1_UB5_R2}, the optimum $2416$ is already attained by its \texttt{UB4\_R2} sibling ALNS packing (versus its own ALNS $2426$); because no published lower bound reached $2416$, the instance remains unsettled, while we report both improvements over each instance's own ALNS (\textbf{208}) and improvements over the best published packing including siblings (\textbf{207}). Finally, in 205 of the 342 total multi-class \texttt{set2} optima (107 of the 244 unsettled ones), our certified lower bound equals the \texttt{set2\_1class} sibling optimum; we explicitly note that the novel contribution on those 107 instances is the improved multi-class feasible packing rather than a strictly higher lower bound.
+  \item \textbf{Benchmark Provenance and License Isolation:} Both \citet{coutton2025mccsvbpp} and \citet{borges2020ccbpp} are paywalled articles; our empirical comparisons rely strictly on the public benchmark archive \nolinkurl{maritimelab/MCCSVBPP} at commit \nolinkurl{144c40baf52cd2cd7b1b699f7cc796b28729c92c} and the open companion archive of \citet{dasilva2025ccbpp}. OpenAlex and Crossref metadata checks on \citet{coutton2025mccsvbpp} indicate zero external exact-solver follow-ups to date. Because \nolinkurl{maritimelab/MCCSVBPP} is licensed under \texttt{AGPL-3.0}, our \texttt{MIT}-licensed repository redistributes \emph{zero} upstream CSV files or \texttt{AGPL-3.0} code; instead, \texttt{fetch\_upstream.py} downloads and SHA-256-verifies all 2,355 referenced files on demand.
+\end{enumerate}
+
+\section{Mathematical Formulation and Exact Upstream Semantics}
+\label{sec:formulation}
+
+An MCCSVBPP instance consists of a finite set of items $I = \{0,\dots,N-1\}$, a set of attribute classes $C = \{0,\dots,M-1\}$ with per-bin distinct-colour limits $K_c \in \mathbb{Z}_{\ge 1}$, and a set of container (bin) types $T = \{0,\dots,B-1\}$. Each item $i \in I$ has an exact positive rational volume $v_i \in \mathbb{Q}_{>0}$ and an integer colour $g_{i,c} \in \mathbb{Z}_{\ge 0}$ for every class $c \in C$. Each bin type $t \in T$ has an exact positive rational volume capacity $Q_t \in \mathbb{Q}_{>0}$, an availability bound $m_t \in \mathbb{Z}_{\ge 0}$, and an exact positive rational cost $c_t \in \mathbb{Q}_{>0}$.
+
+A single bin of type $t$ carrying subset $S \subseteq I$ is \emph{feasible} ($S \in \mathcal{P}_t$) if and only if
+\begin{equation}
+  S \neq \emptyset, \qquad
+  \sum_{i \in S} v_i \le Q_t, \qquad
+  \bigl|\{g_{i,c} : i \in S\}\bigr| \le K_c \quad \forall c \in C.
+  \label{eq:bin-feas}
+\end{equation}
+A \emph{packing} is a finite collection of typed bins $\{(t_b, S_b)\}_{b=1}^{k}$ with $S_b \in \mathcal{P}_{t_b}$ such that $\{S_b\}$ partitions $I$ (every item appears in exactly one bin) and the number of bins of type $t$, $n_t = |\{b : t_b = t\}|$, satisfies $n_t \le m_t$ for all $t \in T$. The optimization objective is to minimize exact total container cost $\sum_{t \in T} c_t n_t$.
+
+\subsection{Exact Replay Verification of Upstream Semantics}
+
+To guarantee zero discrepancy between our mathematical model and the published benchmark, we replayed all \textbf{2,780/2,780} published ALNS solutions in \nolinkurl{maritimelab/MCCSVBPP} (80 in \texttt{set1}, 2,160 in \texttt{set2}, 540 in \texttt{set3}) using exact \texttt{fractions.Fraction} arithmetic (\texttt{src/check\_upstream\_semantics.py}, recorded in \texttt{data/semantics\_check.json}). Every single published solution passed feasibility and matched its published objective value to two decimal places with zero exceptions.
+
+Direct inspection of the upstream CSV files also revealed two benign quirks in the \texttt{colors} metadata column of \texttt{classes.csv}:
+\begin{itemize}[leftmargin=1.4em,itemsep=1pt]
+  \item In \texttt{Q3*} instances of \texttt{set2}, class~1 (720 class rows) records \texttt{colors=25} whereas \texttt{items.csv} contains 50 distinct colour IDs (the other 540 \texttt{Q3*} class rows match).
+  \item Across all 200 \texttt{set1} class rows and all 2,160 \texttt{set3} class rows, the \texttt{colors} column is one less than the number of distinct colour IDs in \texttt{items.csv} because item colours are 0-indexed ($0,\dots,N_{\text{col}}$).
+\end{itemize}
+Our verifier ignores the decorative \texttt{colors} metadata column, builds exact bitmasks directly from \texttt{items.csv} colour IDs ($1 \ll g_{i,c}$), and counts colour $0$ as a genuine colour. Replaying all 2,780 published ALNS packings confirms that across 618,509 bin/class pairs, 442,365 sit tightly at $K_c$---of which 40,924 contain colour $0$ (22,500 in \texttt{set1} and \texttt{set3})---and \textbf{zero} exceed $K_c$, conclusively establishing that colour $0$ is counted in upstream semantics.
+
+\section{Exact Rational Certificate Architecture and Soundness}
+\label{sec:certificates}
+
+General-purpose rational MILP verification (such as VIPR \citep{cheung2017vipr}) verifies linear cutting-plane derivations over fixed compact formulations. In branch-and-price for MCCSVBPP, the set-partitioning master has exponentially many columns $\mathcal{P}_t$, so the certificate must prove \emph{pricing optimality} over all feasible patterns without enumerating them explicitly. Our certificate format (\texttt{mccsvbpp-exact-cert-v1}) achieves this with three exact primitives.
+
+\subsection{Integer Dual Cuts and Complete Count-Vector Enumeration}
+
+Clearing denominators of $v_i$ and $Q_t$ by their least common multiple $s_v \in \mathbb{Z}_{\ge 1}$ yields exact integers $\tilde{v}_i = s_v v_i$ and $\tilde{Q}_t = s_v Q_t$; clearing denominators of $c_t$ by $s_c \in \mathbb{Z}_{\ge 1}$ yields exact integer costs $\tilde{c}_t = s_c c_t$.
+
+\begin{proposition}[Dual-Cut Validity and Enumeration Cutoff]
+\label{prop:cut}
+Fix a branching node $\mathcal{N}$ defined by item-merging groups $\mathcal{G}$ (same-bin constraints) and symmetric conflict pairs $\mathcal{A}$ (apart constraints), and let $\mathcal{P}_t(\mathcal{N})$ be the set of feasible type-$t$ bins respecting $(\mathcal{G},\mathcal{A})$. Suppose $\pi \in \mathbb{Z}_{\ge 0}^N$ and $z \in \mathbb{Z}_{\ge 0}^B$ satisfy
+\begin{equation}
+  \max_{S \in \mathcal{P}_t(\mathcal{N})} \sum_{i \in S} \pi_i \;\le\; z_t
+  \qquad \forall t \in T \text{ with } m_t > 0.
+  \label{eq:pricing}
+\end{equation}
+Then every feasible packing in $\mathcal{N}$ with bin-count vector $n \in \mathbb{Z}_{\ge 0}^B$ satisfies the linear integer cut
+\begin{equation}
+  \sum_{i \in I} \pi_i \;\le\; \sum_{t \in T} z_t n_t.
+  \label{eq:count-cut}
+\end{equation}
+Consequently, if a finite family of verified cuts $\{(\pi^{(r)}, z^{(r)})\}_{r=1}^R$ excludes every integer count vector $n \in \prod_{t} \{0,\dots,m_t\}$ satisfying $\sum_{t} \tilde{c}_t n_t \le \lceil L s_c \rceil - 1$, then every packing in $\mathcal{N}$ has exact cost at least $L \in \mathbb{Q}_{>0}$.
+\end{proposition}
+
+\begin{proof}
+Since every item $i \in I$ is packed in exactly one bin $(t_b, S_b)$ and $S_b \in \mathcal{P}_{t_b}(\mathcal{N})$, summing \eqref{eq:pricing} over all used bins yields
+\[
+  \sum_{i \in I} \pi_i
+  = \sum_{b=1}^{k} \sum_{i \in S_b} \pi_i
+  \le \sum_{b=1}^{k} z_{t_b}
+  = \sum_{t \in T} z_t n_t.
+\]
+For any integer count vector $n$, $\sum_t c_t n_t < L \iff \sum_t \tilde{c}_t n_t < L s_c \iff \sum_t \tilde{c}_t n_t \le \lceil L s_c \rceil - 1$. If no such vector $n$ satisfies all cuts \eqref{eq:count-cut}, no packing in $\mathcal{N}$ can attain cost strictly below $L$.
+\end{proof}
+
+Notice two decisive advantages of Proposition~\ref{prop:cut}: (i) \textbf{no rounding rule has to be trusted}, because integrality enters exclusively through exhaustive enumeration of integer count vectors $0 \le n \le m$ with $\tilde{c}^\top n \le \lceil L s_c \rceil - 1$ (with the last active bin type checked in closed form using monotonicity of $z_t \ge 0$); and (ii) the certificate stores only integer vectors $(\pi, z)$, making verification immune to floating-point inaccuracy.
+
+\subsection{Independent Exact Integer Pricing Proof}
+
+For each cut $(\pi, z)$ and each usable bin type $t$, the verifier independently proves \eqref{eq:pricing}---\emph{without} trusting the solver---by running an exact integer search to verify that no feasible bin in $\mathcal{P}_t(\mathcal{N})$ exceeds $z_t$. All merged groups $g \in \mathcal{G}$ are pre-aggregated into super-items of integer volume $\sum_{i \in g} \tilde{v}_i$, integer profit $\sum_{i \in g} \pi_i$, and union colour bitmasks. Super-items are sorted by exact rational density $-\pi_g / \tilde{v}_g$ using \texttt{Fraction}, and two complete exact searches are available:
+\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
+  \item \textbf{Item-Level Branch-and-Bound (\texttt{\_items}):} Exact DFS with a floored fractional Dantzig suffix upper bound (computed via binary search over exact integer prefix sums) and exact bitmask colour/conflict checks, tried first up to a 400,000-node budget.
+  \item \textbf{Colour-Branching + Lagrangian Integer Bound (\texttt{\_rec} + \texttt{\_knap}):} Whenever item-level enumeration exceeds its node budget, the verifier switches to a complete colour-branching tree. At each node, given already-committed colours $\mathrm{inn}_c$, for any integer Lagrangian multiplier $\lambda \ge 0$ scaled by $2^{20}$, every item's reduced profit $x_a = (p_a \ll 20) - \lambda \tilde{v}_a > 0$ is assigned either to the already-committed pool or to its first newly required colour bit; summing the committed pool plus the top $K_c - |\mathrm{inn}_c|$ remaining colour buckets plus $\lambda \tilde{Q}_t$ gives a valid scaled upper bound on every feasible bin. If this bound is $\le ((z_t + 1) \ll 20) - 1$, the node is fathomed; otherwise the verifier branches completely on an uncommitted colour (used vs.\ forbidden), dropping to exact conflict-aware Dantzig knapsack (\texttt{\_knap}) once no colour class can overflow.
+\end{enumerate}
+
+\subsection{Ryan--Foster Branching Trees and Capacity-1 Colour Splitting}
+
+To close integrality gaps above the root LP, certificates support two exact tree constructs:
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt]
+  \item \textbf{Ryan--Foster Pair Branching \citep{ryan1981branch}:} An internal node specifies a distinct pair $\{i, j\}$ not already merged, with two mandatory children: \texttt{together} (merging the groups of $i$ and $j$) and \texttt{apart} (recording symmetric conflict $(i,j)$). Because every packing places $i$ and $j$ either in the same bin or in different bins, verifying all leaves proves the lower bound $L$ globally.
+  \item \textbf{Capacity-1 Colour Splitting (\texttt{check\_split}):} When a single bin type $t$ is usable ($|\{t : m_t > 0\}| = 1$) and some class $c$ satisfies $K_c = 1$, every bin carries items of only one colour $k$ in class $c$. Thus any packing decomposes into disjoint single-colour sub-packings of $n_k \in \mathbb{Z}_{\ge 0}$ bins, and proving $\max_{S \in \mathcal{P}_{t,k}} \sum_{i \in S} \pi^{(k)}_i \le z_k$ per colour yields the exact lower bound
+  \begin{equation}
+    n_t = \sum_{k} n_k \;\ge\; \sum_{k} \left\lceil \frac{\sum_{i : g_{i,c}=k} \pi^{(k)}_i}{z_k} \right\rceil,
+    \qquad
+    c_t n_t \ge L.
+    \label{eq:split}
+  \end{equation}
+\end{itemize}
+
+\subsection{Untrusted Search Architecture}
+
+On the untrusted search side (\texttt{src/}), column generation solves the restricted master LP in HiGHS (\texttt{bp.py}) paired with a compiled C exact/heuristic pricing kernel (\texttt{price.c}) using 128-bit colour bitmasks. For \texttt{set1} and \texttt{set3} (\texttt{multi.py}), the search walks upward through surviving integer count vectors, generating integer cuts and capped primal dives; for \texttt{set2} (\texttt{deep.py}), single-bin-type column generation is paired with restricted MILP dives and Ryan--Foster branching (\texttt{tree.py}). Selecting fractional item pairs that \emph{share a colour} first during Ryan--Foster branching proved decisive when class limits were binding, because forcing same-colour items apart consumes scarce colour slots and lifts the dual bound. Before exporting, \texttt{export.py} relaxes each leaf's $z_t$ values upward via binary search as far as the count-vector refutation still holds, substantially accelerating independent verification without weakening the proved bound $L$.
+
+\section{Computational Results}
+\label{sec:results}
+
+Table~\ref{tab:summary} summarizes all 783 verified exact-$\mathbb{Q}$ certificates across the benchmark subsets, while Table~\ref{tab:unsettled} isolates our strict prior-art and sibling-dominance accounting.
+
+\begin{table}[t]
+\centering
+\caption{Summary of all 783 verified exact-$\mathbb{Q}$ certificates by benchmark subset. ``Rnd.\ LP'' denotes the published \texttt{colgen} bound rounded up to a multiple of 100 for \texttt{set2} and the published bound itself for \texttt{set1} and \texttt{set3}. The \texttt{set2\_1class} row is held strictly as a calibration oracle against \citet{borges2020ccbpp} and \citet{dasilva2025ccbpp} (zero novelty claims).}
+\label{tab:summary}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+Subset & Certs & Opt. & Opt $<$ ALNS & Opt $=$ ALNS & Gap, UB $<$ ALNS & LB only & LB $>$ Rnd.\ LP & Trees \\
+\midrule
+\texttt{set1} & 80 & 59 & 29 & 30 & 21 & 0 & 80 & 5 \\
+\texttt{set2\_1class} (cal.) & 319 & 318 & 233 & 85 & 1 & 0 & 86 & 12 \\
+\texttt{set2\_2classes} & 175 & 165 & 126 & 39 & 10 & 0 & 39 & 1 \\
+\texttt{set2\_3classes} & 200 & 177 & 135 & 42 & 23 & 0 & 46 & 9 \\
+\texttt{set3\_t1\_noncorr} & 1 & 0 & 0 & 0 & 0 & 1 & 1 & 0 \\
+\texttt{set3\_t2\_corr} & 2 & 0 & 0 & 0 & 1 & 1 & 2 & 0 \\
+\texttt{set3\_t3\_corr} & 4 & 0 & 0 & 0 & 4 & 0 & 4 & 1 \\
+\texttt{set3\_t3\_noncorr} & 2 & 0 & 0 & 0 & 2 & 0 & 2 & 1 \\
+\midrule
+\textbf{Total (incl.\ cal.)} & \textbf{783} & \textbf{719} & \textbf{523} & \textbf{196} & \textbf{62} & \textbf{2} & \textbf{260} & \textbf{29} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Strict prior-art and sibling-dominance accounting for multi-class or multi-type optimality closures relative to the per-instance pinned archives. Every \texttt{set2\_1class} instance and every sibling-settled multi-class \texttt{set2} instance (including 81 \texttt{W2} packings verified directly from \nolinkurl{INFORMSJoC/2023.0399@46e9d0b9}) is excluded from the unsettled headline.}
+\label{tab:unsettled}
+\footnotesize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Category & \texttt{set1} & \texttt{set2\_2classes} & \texttt{set2\_3classes} & Total \\
+\midrule
+Total certified optima (multi-class or multi-type) & 59 & 165 & 177 & 401 \\
+Excluded: 1-class opt.\ $=$ own 1h ALNS & 0 & $-12$ & $-4$ & $-16$ \\
+Excluded: rounded \texttt{colgen} $=$ 3-class sibling ALNS & 0 & $-1$ & 0 & $-1$ \\
+Excluded: published 1-class \texttt{.txt.sol} feasible (\texttt{W2}) & 0 & $-52$ & $-29$ & $-81$ \\
+\midrule
+\textbf{Genuinely unsettled proven optima} & \textbf{59} & \textbf{100} & \textbf{144} & \textbf{303} \\
+\quad Strictly below own 1h ALNS & 29 & 73 & 106 & 208 \\
+\quad \quad (of which: 1-bin / 2-bin savings in \texttt{set2}) & --- & (51 / 22) & (75 / 31) & (126 / 53) \\
+\quad Strictly below best published packing (incl.\ siblings) & 28 & 73 & 106 & 207 \\
+\quad Certified LB $=$ \texttt{set2\_1class} sibling optimum & --- & 56 & 51 & 107 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Key Structural Findings Across Subsets}
+
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt]
+  \item \textbf{Multi-Type Containerization (\texttt{set1}):} All 80 instances receive improved exact-$\mathbb{Q}$ lower bounds strictly above the published \texttt{colgen\_set1.csv} LP bound via integer bin-count enumeration (78 of 80 also strictly exceed simple ceiling-rounding to an even integer cost); 59/80 are closed to exact optimality (29 strictly below own 1-hour ALNS by up to 74 cost units on \nolinkurl{ID3_I100_C120_ALPHA1.41_BETA6.6_U0.1_UB3_R3}, from 2390 to 2316 / 3.10\%, and up to 3.19\% relative savings on \nolinkurl{ID5_I100_C120_ALPHA1.41_BETA6.6_U0.1_UB3_R2}, from 2256 to 2184; 28 strictly below the best published packing including tighter $\text{UB}_k$ siblings), while the remaining 21 receive both improved lower bounds and improved feasible packings.
+  \item \textbf{Multi-Class Uniform-Bin Packing (\texttt{set2\_2classes} and \texttt{set2\_3classes}):} After omitting the 1,294 ceiling-settled \texttt{set2} instances, 866 gap instances remained across all three class counts; we certified 660 of them to optimality (318 calibration \texttt{set2\_1class} + 342 multi-class). Excluding the 98 sibling-settled multi-class cases leaves \textbf{244 genuinely unsettled multi-class \texttt{set2} optima} (100 \texttt{set2\_2classes}, 144 \texttt{set2\_3classes}), of which 179 strictly beat 1-hour ALNS (126 by one bin and 53 by two bins).
+  \item \textbf{Sources of Gap Closure:} Across all 719 proven optima: (a) in 489 \texttt{set2} instances (232 calibration, 257 multi-class), the optimum matched the published rounded LP bound and the gap was purely on the ALNS primal side; (b) 152 optima have a capacity-1 class ($K_c = 1$), where colour splitting \eqref{eq:split} immediately proves optimality (149 ship direct split certificates, while 3 calibration instances ship Ryan--Foster trees and also admit verified split proofs); (c) all 59 \texttt{set1} optima follow from integer bin-count enumeration against root cuts; and (d) 22 optima (10 multi-class \texttt{set2} and 12 calibration \texttt{set2\_1class}) use Ryan--Foster pair-branching trees of up to 223 nodes. Table~\ref{tab:branching} highlights six genuinely unsettled multi-class instances where branching lifted the bound strictly above the rounded LP.
+  \item \textbf{Large Heterogeneous Instances (\texttt{set3}):} On 19 attempted 250-item instances (out of 540 total), 9 yielded certified exact-$\mathbb{Q}$ lower bounds strictly above \texttt{colgen\_set3.csv}, 7 with improved packings strictly below 1-hour ALNS (Table~\ref{tab:set3}).
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\caption{Selected genuinely unsettled multi-class \texttt{set2} instances closed by Ryan--Foster pair-branching trees strictly above the published rounded LP bound.}
+\label{tab:branching}
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Instance & Published LP & Proven Optimum & 1h ALNS & Tree Nodes \\
+\midrule
+\texttt{set2\_3classes/Q2C2N3B1W2\_1\_BPP} & 8089.27 & 8200 & 8300 & 211 \\
+\texttt{set2\_3classes/Q1C1N3B3W2\_4\_BPP} & 7796.41 & 7900 & 8000 & 155 \\
+\texttt{set2\_3classes/Q3C3N3B1W2\_3\_BPP} & 8183.44 & 8300 & 8300 & 83 \\
+\texttt{set2\_2classes/Q3C3N3B1W2\_3\_BPP} & 8183.44 & 8300 & 8300 & 53 \\
+\texttt{set2\_3classes/Q2C2N3B2W3\_4\_BPP} & 4989.19 & 5100 & 5300 & 27 \\
+\texttt{set2\_3classes/Q3C2N3B3W3\_1\_BPP} & 5299.12 & 5400 & 5600 & 13 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{All 9 certified \texttt{set3} (250-item) exact-$\mathbb{Q}$ bound improvements (values displayed rounded to two decimals; exact fractions are stored and verified in \texttt{certs/}).}
+\label{tab:set3}
+\small
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Instance & Pub.\ LP & Cert.\ LB & Cert.\ UB & 1h ALNS & Nodes \\
+\midrule
+\texttt{set3\_t2\_corr/I250\_C3\_5} & 4023.26 & 4028.28 & 4238.10 & 4353.58 & 1 \\
+\texttt{set3\_t3\_corr/I250\_C3\_6} & 4727.50 & 4727.56 & 5035.32 & 5140.77 & 1 \\
+\texttt{set3\_t3\_corr/I250\_C4\_1} & 5823.68 & 5826.25 & 6061.00 & 6304.90 & 1 \\
+\texttt{set3\_t3\_corr/I250\_C4\_6} & 6000.08 & 6018.45 & 6329.07 & 6435.46 & 1 \\
+\texttt{set3\_t3\_corr/I250\_C5\_9} & 6289.38 & 6341.98 & 6549.35 & 6783.91 & 13 \\
+\texttt{set3\_t3\_noncorr/I250\_C3\_1} & 4441.70 & 4456.44 & 4897.30 & 4977.95 & 1 \\
+\texttt{set3\_t3\_noncorr/I250\_C4\_1} & 6035.74 & 6059.22 & 6377.41 & 6497.30 & 23 \\
+\texttt{set3\_t1\_noncorr/I250\_C3\_8} & 3395.44 & 3399.73 & --- & 3766.58 & 1 \\
+\texttt{set3\_t2\_corr/I250\_C3\_1} & 4596.44 & 4601.69 & --- & 4936.75 & 1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Independent Verification, Tamper Resistance, and Limitations}
+\label{sec:verification}
+
+All 783 certificates were independently verified from a clean fetch of the 2,355 pinned upstream files under \texttt{python3 -I -O -B verify/verify\_mccsvbpp.py --expect 783 --jobs 8 certs}:
+\begin{itemize}[leftmargin=1.4em,itemsep=1pt]
+  \item \textbf{Verifier Soundness Hygiene:} AST inspection confirms strictly 15 Python standard library imports, zero floating-point literals, zero \texttt{float()} calls, zero true divisions (\texttt{/}), and zero \texttt{assert} gates. Strict JSON parsing rejects duplicate keys, floating-point literals, NaN/Inf constants, Boolean integers, trailing characters in numeric strings, and SHA-256 mismatches against the pinned commit.
+  \item \textbf{783/783 Certificates Passed:} 719 \texttt{optimal}, 62 \texttt{bounds}, 2 \texttt{lower\_bound}, across 2,381 tree nodes (149 split roots, 605 single-leaf roots, 29 branching trees), 1,582 leaves, 5,883 cuts, and 27,959,405 pricing nodes (median per-certificate verification time under 0.2\,s; 119\,s total wall-clock across 7 workers on the original build and under 2\,min across 8 workers on independent cross-host replay).
+  \item \textbf{249/249 Adversarial Tamper and Differential Controls Passed:} Running \texttt{python3 -I -O -B verify/test\_tamper\_suite.py} rejects \textbf{236/236} negative tamper mutants (perturbed bounds, violated pricing cuts, broken Ryan--Foster completeness, missing colours in splits, volume/colour/inventory packing violations, corrupted gzip streams, altered manifest hashes, missing or duplicated certificates, and malformed numeric literals) and accepts \textbf{13/13} positive controls. Differential testing against exact brute-force enumeration showed zero disagreements across 14,216 comparisons over 1,500 random pricing instances and 1,500 random count-vector enumerations in the test suite.
+\end{itemize}
+
+\subsection{Honest Limitations}
+\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
+  \item Comparisons against published 1-hour ALNS values reflect the benchmark files at pinned commit \nolinkurl{144c40ba}, not an equal-time or equal-hardware comparison, nor subsequent unpublished heuristics.
+  \item 21 of 80 \texttt{set1} instances, 206 of the 866 \texttt{set2} gap instances are not certified here (190 of these 206 remain open after excluding 14 prior-art \texttt{set2\_1class} instances and 2 sibling-settled multi-class instances), and all 540 \texttt{set3} instances remain open to optimality (only 19 \texttt{set3} instances were attempted, all with 250 items).
+  \item While the certificates and their standalone verification are completely deterministic and reproducible, the time-limited search side is non-deterministic across hardware loads.
+\end{enumerate}
+
+\section{Reproducibility and Artifact Availability}
+\label{sec:repro}
+
+The complete \texttt{MIT}-licensed verifier, tamper suite, 783 compressed certificates, upstream SHA-256 fetcher, result tables, and search code are archived at \nolinkurl{https://github.com/joangorting/ainders-mccsvbpp-exact} (Release \texttt{v1.0.0}). Clean-room verification requires only Python~3.10+ and four commands:
+\begin{verbatim}
+shasum -a 256 -c MANIFEST.sha256
+python3 -I -B fetch_upstream.py _upstream_agpl_readonly
+python3 -I -O -B verify/verify_mccsvbpp.py --upstream _upstream_agpl_readonly \
+  --manifest verify/upstream_manifest.json --expect 783 --jobs 8 certs
+python3 -I -O -B verify/test_tamper_suite.py --upstream _upstream_agpl_readonly \
+  --manifest verify/upstream_manifest.json --certs certs
+\end{verbatim}
+
+\begin{thebibliography}{6}
+
+\bibitem[Anand and Guericke(2020)]{anand2020mixing}
+S.~Anand and S.~Guericke.
+\newblock A bin packing problem with mixing constraints for containerizing items for logistics service providers.
+\newblock In \emph{Computational Logistics (ICCL 2020)}, Lecture Notes in Computer Science, pp.~342--355. Springer, 2020.
+\newblock \href{https://doi.org/10.1007/978-3-030-59747-4_22}{doi:10.1007/978-3-030-59747-4\_22}.
+
+\bibitem[Borges et~al.(2020)]{borges2020ccbpp}
+Y.~G.~F. Borges, F.~K. Miyazawa, R.~C.~S. Schouery, and E.~C. Xavier.
+\newblock Exact algorithms for class-constrained packing problems.
+\newblock \emph{Computers \& Industrial Engineering}, 144:106455, 2020.
+\newblock \href{https://doi.org/10.1016/j.cie.2020.106455}{doi:10.1016/j.cie.2020.106455}.
+
+\bibitem[Cheung et~al.(2017)]{cheung2017vipr}
+K.~K.~H. Cheung, A.~Gleixner, and D.~E. Steffy.
+\newblock Verifying integer programming results.
+\newblock In \emph{Integer Programming and Combinatorial Optimization (IPCO 2017)}, LNCS 10328, pp.~148--160. Springer, 2017.
+\newblock \href{https://doi.org/10.1007/978-3-319-59250-3_13}{doi:10.1007/978-3-319-59250-3\_13}.
+
+\bibitem[Coutton et~al.(2025)]{coutton2025mccsvbpp}
+B.~Coutton, D.~Pacino, K.~Holst, S.~Guericke, and M.~P. Kidd.
+\newblock Heuristic approaches for freight containerization with business rules.
+\newblock \emph{Transportation Research Part E: Logistics and Transportation Review}, 197:104063, 2025.
+\newblock \href{https://doi.org/10.1016/j.tre.2025.104063}{doi:10.1016/j.tre.2025.104063}.
+\newblock Benchmark repository: \nolinkurl{https://github.com/maritimelab/MCCSVBPP} (commit \nolinkurl{144c40ba}).
+
+\bibitem[da~Silva and Schouery(2026)]{dasilva2025ccbpp}
+R.~F.~F. da~Silva and R.~C.~S. Schouery.
+\newblock Solving cutting stock problems via an extended Ryan--Foster branching scheme and fast column generation.
+\newblock \emph{INFORMS Journal on Computing}, 38(5):1558--1580, 2026 (published online 2025).
+\newblock \href{https://doi.org/10.1287/ijoc.2023.0399}{doi:10.1287/ijoc.2023.0399}, \texttt{arXiv:2308.03595}.
+\newblock Companion archive: \nolinkurl{https://github.com/INFORMSJoC/2023.0399} (commit \nolinkurl{46e9d0b9}).
+
+\bibitem[Ryan and Foster(1981)]{ryan1981branch}
+D.~M. Ryan and B.~A. Foster.
+\newblock An integer programming approach to scheduling.
+\newblock In A.~Wren, editor, \emph{Computer Scheduling of Public Transport: Urban Passenger Vehicle and Crew Scheduling}, pp.~269--280. North-Holland, 1981.
+
+\end{thebibliography}
+
+\end{document}
