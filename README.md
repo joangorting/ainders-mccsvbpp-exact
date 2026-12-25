@@ -88,3 +88,7 @@ Expected exit status is `0` on all four commands:
 ## Citation
 
 See `CITATION.cff`. Please also cite the upstream benchmark papers: Coutton et al. (2025), Anand & Guericke (2020), Borges et al. (2020), and da Silva & Schouery (2026, online 2025).
+
+## AI-Assisted Research & Verification Disclosure
+
+This work was conducted by **Anders Houlberg** (Research Lead, Ainders Math Lab, Copenhagen, Denmark) using Ainders Math Lab's AI-assisted mathematical research and formal-verification workflow, covering literature analysis, search-heuristic engineering, formalization, code synthesis, and independent multi-model adversarial review. Every mathematical claim and certificate in this repository is independently machine-checked by formal proof kernels and/or deterministic external verifiers, and the human author takes full responsibility for the release.
